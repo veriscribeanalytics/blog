@@ -45,6 +45,36 @@ keeps that under the connection limit.
 `pg` 8.22 handles `sslmode=require` natively — no extra SSL config, and no need
 for `@neondatabase/serverless` (that's for the edge runtime; this app runs on Node).
 
+### The blog shares a database, so it logs in as `blog_app`
+
+Production does not have a blog-only Neon project. The six blog tables live in the
+`neondb` database of the Neon project **astranavi**, next to the AstraMitra app's
+users, payments and chats. Since 2026-12-11, `DATABASE_URL` in Vercel logs in as
+**`blog_app`**, a role that can reach only the blog's tables:
+
+| Table | Privileges |
+|---|---|
+| `posts`, `categories`, `products` | SELECT, INSERT, UPDATE |
+| `post_products` | SELECT, INSERT, UPDATE, DELETE |
+| `newsletter_subscribers`, `affiliate_clicks` | SELECT, INSERT |
+| their five `*_id_seq` sequences | USAGE |
+
+Rules that follow from this:
+
+- **A new blog table needs a grant in the same migration**, or every page that reads
+  it fails (at build time, since the build reads the DB):
+  `GRANT SELECT, INSERT, UPDATE ON public.<table> TO blog_app;` plus
+  `GRANT USAGE ON SEQUENCE public.<table>_id_seq TO blog_app;` for a `SERIAL` id.
+- **Run migrations as `neondb_owner`**, from the Neon SQL editor or with
+  `migrate-to-neon.mjs --target`. `blog_app` cannot create or alter tables.
+- **Never reset `neondb_owner`'s password.** The AstraMitra app logs in with it.
+- **`blog_app` was created with SQL, so Neon's "Reset password" refuses it (422).**
+  Rotate it with `ALTER ROLE blog_app WITH PASSWORD '…';` as the owner, then update
+  `DATABASE_URL` in Vercel and redeploy. Use letters and digits only, so the
+  password needs no URL-encoding.
+- Do not recreate it from the Neon dashboard: roles made there join `neon_superuser`,
+  which holds `pg_read_all_data` and `pg_write_all_data` over every table.
+
 ## 3. Migrate content
 
 There is no `pg_dump` on the dev machine, so the copy is a Node script:
